@@ -27,6 +27,13 @@ export class Viewer {
     this.spark = new SparkRenderer({ renderer: this.renderer });
     this.scene.add(this.spark);
 
+    // light for models (splats and points carry their own colour): soft sky and ground, and a lamp on the camera
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x50545a, 1.9));
+    this.lamp = new THREE.DirectionalLight(0xffffff, 1.5);
+    this.lamp.position.set(0.4, 0.6, 1);
+    this.camera.add(this.lamp);
+    this.scene.add(this.camera);
+
     this.holder = new THREE.Group();   // carries the orientation
     this.scene.add(this.holder);
     this.object = null;
@@ -75,8 +82,11 @@ export class Viewer {
     if (this.object) {
       this.holder.remove(this.object);
       this.object.dispose?.();
-      this.object.geometry?.dispose();
-      this.object.material?.dispose();
+      this.object.traverse?.((o) => {
+        if (o === this.object && o.dispose) return;
+        o.geometry?.dispose();
+        [].concat(o.material || []).forEach((m) => m.dispose());
+      });
     }
     this.object = null;
     this.kind = null;
@@ -122,6 +132,55 @@ export class Viewer {
     return count;
   }
 
+  // a model: a three.js group of meshes
+  showMesh({ object, count }) {
+    this.clear();
+    this.holder.add(object);
+    this.object = object;
+    this.kind = 'mesh';
+    object.updateMatrixWorld(true);
+    let total = 0;
+    object.traverse((o) => { if (o.isMesh) total += o.geometry.attributes.position.count; });
+    const step = Math.max(1, Math.floor(total / 150000)), pts = [], v = new THREE.Vector3();
+    object.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i += step) { v.fromBufferAttribute(pos, i).applyMatrix4(o.matrix); pts.push(v.x, v.y, v.z); }
+    });
+    this.samples = new Float32Array(pts);
+    return count;
+  }
+
+  // a model's units: the scale that turns them into metres
+  setUnitScale(s) {
+    if (this.kind !== 'mesh') return;
+    this.object.scale.setScalar(s);
+    this.object.updateMatrixWorld(true);
+    this.measureBounds();
+  }
+
+  // which way is up, judged from the scan's shape: aerial scans are much wider than they are tall, and they have
+  // ground at the bottom with trees, poles and buildings rising from it, so the long tail of points points up.
+  // Returns 'z', '-z', 'y' or '-y', or null when the shape doesn't say clearly.
+  detectUp() {
+    const s = this.samples;
+    if (!s || s.length < 300) return null;
+    const n = s.length / 3, stats = [];
+    for (let axis = 0; axis < 3; axis++) {
+      const a = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = s[i * 3 + axis];
+      a.sort();
+      const lo = a[Math.floor((n - 1) * 0.02)], mid = a[Math.floor((n - 1) * 0.5)], hi = a[Math.ceil((n - 1) * 0.98)];
+      stats.push({ axis, range: hi - lo, above: hi - mid, below: mid - lo });
+    }
+    const [flat, next] = [...stats].sort((a, b) => a.range - b.range);
+    if (flat.axis === 0 || flat.range > next.range * 0.6) return null;
+    const name = flat.axis === 1 ? 'y' : 'z';
+    if (flat.above > flat.below * 1.3) return name;
+    if (flat.below > flat.above * 1.3) return '-' + name;
+    return null;
+  }
+
   setPointSize(px) { if (this.kind === 'points') this.object.material.size = px; }
 
   // orientation: which of the scan's axes points up, then quarter turns about the vertical
@@ -139,10 +198,10 @@ export class Viewer {
   measureBounds() {
     const s = this.samples;
     if (!s || s.length < 3) return;
-    const n = s.length / 3, q = this.holder.quaternion, v = new THREE.Vector3();
+    const n = s.length / 3, q = this.holder.quaternion, v = new THREE.Vector3(), k = this.object?.scale.x ?? 1;
     const xs = new Float32Array(n), ys = new Float32Array(n), zs = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      v.set(s[i * 3], s[i * 3 + 1], s[i * 3 + 2]).applyQuaternion(q);
+      v.set(s[i * 3] * k, s[i * 3 + 1] * k, s[i * 3 + 2] * k).applyQuaternion(q);
       xs[i] = v.x; ys[i] = v.y; zs[i] = v.z;
     }
     const range = (a) => { a.sort(); return [a[Math.floor((n - 1) * 0.02)], a[Math.ceil((n - 1) * 0.98)]]; };
@@ -232,6 +291,11 @@ export class Viewer {
     const r = this.canvas.getBoundingClientRect();
     const ndc = (x, y) => new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster();
+    if (this.kind === 'mesh') {
+      ray.setFromCamera(ndc(clientX, clientY), this.camera);
+      const hit = ray.intersectObject(this.object, true).find((h) => h.object.isMesh);
+      return hit ? hit.point.clone() : null;
+    }
     if (this.kind === 'points') {
       ray.setFromCamera(ndc(clientX, clientY), this.camera);
       // a few pixels' worth of space around the ray, at the distance of the orbit centre

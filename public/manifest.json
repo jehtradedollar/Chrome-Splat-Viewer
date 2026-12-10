@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Splat Viewer",
   "short_name": "Splat Viewer",
-  "version": "0.1.0",
-  "description": "Open Gaussian splats (.ply, .sog, .spz, .splat) and point clouds (.las, .laz) in a tab. Measure, orbit, fly and look from the top.",
+  "version": "0.2.0",
+  "description": "View Gaussian splats (.ply, .sog), point clouds (.las, .laz) and 3D models (.obj, .stl, .step) in a tab, and measure them.",
   "minimum_chrome_version": "116",
   "action": {
     "default_title": "Open Splat Viewer",
@@ -13,6 +13,7 @@
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["downloads", "contextMenus", "storage"],
   "host_permissions": ["<all_urls>"],
+  "sandbox": { "pages": ["occt/sandbox.html"] },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   }

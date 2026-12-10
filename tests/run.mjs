@@ -80,7 +80,9 @@ if (want('empty')) {
 }
 
 // 2. each sample through the file picker
-for (const file of ['pole.ply', 'pole.sog', 'pole_rgb.las', 'pole_rgb.laz', 'pole_v14.laz', 'cloud.ply']) {
+// the up axis each sample should open with (pole.ply's header says z up, but the scan is -Y up)
+const UP = { 'pole.ply': '-y', 'pole.sog': '-y', 'pine.ply': 'z', 'pole_rgb.las': 'z', 'pole_rgb.laz': 'z', 'pole_v14.laz': 'z', 'cloud.ply': 'z', 'bracket.obj': 'y', 'bracket.stl': 'z', 'bracket.step': 'z' };
+for (const file of Object.keys(UP)) {
   if (!want(file) || !existsSync(join(samples, file))) continue;
   const page = await ctx.newPage();
   const errors = watch(page);
@@ -88,7 +90,7 @@ for (const file of ['pole.ply', 'pole.sog', 'pole_rgb.las', 'pole_rgb.laz', 'pol
   await page.locator('#file-input').setInputFiles(join(samples, file));
   const r = await waitLoaded(page);
   await page.screenshot({ path: join(out, `open-${file}.png`) });
-  log(`open ${file}`, !r.error && r.count > 0 && !errors.length, r.error || `${r.count} ${r.kind}, up ${r.up}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
+  log(`open ${file}`, !r.error && r.count > 0 && !errors.length && r.up === UP[file], r.error || `${r.count} ${r.kind}, up ${r.up}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
   await page.close();
 }
 
@@ -99,13 +101,10 @@ if (want('tools') && existsSync(join(samples, 'pole.ply'))) {
   await page.goto(viewerUrl);
   await page.locator('#file-input').setInputFiles(join(samples, 'pole.ply'));
   await waitLoaded(page);
-  // this sample's header says z up, but it is really -Y up: set it the way a person would
   await page.click('#up-btn');
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(out, 'tools-upmenu.png') });
-  await page.click('[data-up="-y"]');
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: join(out, 'tools-home.png') });
+  await page.click('#up-btn');
   // measure between two points on the scan
   await page.click('#measure-btn');
   const box = await page.locator('#view').boundingBox();

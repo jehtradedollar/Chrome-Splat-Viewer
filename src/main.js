@@ -3,7 +3,7 @@ import './styles.css';
 import * as THREE from 'three';
 import { Viewer, UP_AXES } from './viewer.js';
 import { Measure } from './measure.js';
-import { SPLAT_TYPES, POINT_TYPES, EXTENSIONS, extOf } from './formats.js';
+import { SPLAT_TYPES, POINT_TYPES, MESH_TYPES, EXTENSIONS, extOf } from './formats.js';
 import { readFile, readUrl, FileAccessError } from './source.js';
 import { readPlyHeader, parsePointPly } from './loaders/ply.js';
 import { getSettings, setSettings } from './settings.js';
@@ -86,19 +86,29 @@ async function openSource(getBytes, label) {
 
 async function show({ name, bytes, size }) {
   const ext = extOf(name) || sniff(bytes);
-  if (!EXTENSIONS.includes(ext)) throw new Error(`${name} isn't a file type this viewer opens. It opens .ply, .sog, .spz, .splat, .las and .laz.`);
+  if (!EXTENSIONS.includes(ext)) throw new Error(`${name} isn't a file type this viewer opens. It opens .ply, .sog, .spz, .splat, .las, .laz, .obj, .stl, .step and .stp.`);
   $('count-label').textContent = 'Preparing the scan';
   progress(NaN);
   await new Promise((r) => setTimeout(r, 30));   // let the bar paint before the heavy work
 
   measure.clear();
-  let count, kind, up, note = '';
-  if (POINT_TYPES.includes(ext)) {
+  let count, kind, up, note = '', unit = null, fixedUnit = false, trustUp = false;
+  if (MESH_TYPES.includes(ext)) {
+    const { loadObj, loadStl, loadStep } = await import('./loaders/mesh.js');
+    const model = ext === 'obj' ? loadObj(bytes) : ext === 'stl' ? loadStl(bytes) : await loadStep(bytes);
+    count = viewer.showMesh(model);
+    kind = 'mesh';
+    up = model.up;
+    unit = settings.unitByType[ext] || model.unit;
+    fixedUnit = !!model.fixedUnit;
+    if (fixedUnit) unit = model.unit;
+  } else if (POINT_TYPES.includes(ext)) {
     const { loadLas } = await import('./loaders/las.js');
     const cloud = await loadLas(bytes, (f) => progress(0.7 + f * 0.3));
     count = viewer.showPoints(cloud);
     kind = 'points';
     up = 'z';
+    trustUp = true;   // LAS is Z up by definition
     if (cloud.stride > 1) note = `Showing every ${cloud.stride === 2 ? 'second' : cloud.stride + 'th'} point of ${cloud.totalInFile.toLocaleString('en-US')}, to keep the tab responsive.`;
     if (!cloud.hasColor) note = (note ? note + ' ' : '') + 'No colour in this file, so points are shaded by height.';
   } else if (ext === 'ply') {
@@ -118,9 +128,14 @@ async function show({ name, bytes, size }) {
     kind = 'splats';
   }
 
-  // the up axis: one named in the file, else the last one chosen for this type, else a sensible default
-  up = (UP_AXES.includes(up) && up) || settings.upByType[ext] || (kind === 'points' ? 'z' : '-y');
-  current = { name, ext, kind, count, size };
+  // the up axis, in order: what you chose for this file before; for scans, what the scan's shape shows (a header can
+  // be wrong, as when an exporter writes "z up" over -Y-up data); what the file says; the last choice for this type
+  const fileKey = `${name}|${size}`;
+  const fromFile = UP_AXES.includes(up) ? up : null;
+  const detected = kind === 'mesh' || trustUp ? null : viewer.detectUp();
+  up = settings.upByFile[fileKey] || detected || fromFile || settings.upByType[ext] || (kind === 'points' ? 'z' : '-y');
+  current = { name, ext, kind, count, size, fileKey, unit, fixedUnit };
+  if (kind === 'mesh') viewer.setUnitScale(UNIT_SCALE[unit]);
   viewer.setOrientation(up, 0);
   updateUpLabel();
   viewer.home();
@@ -136,9 +151,11 @@ function restorePlate() {
   $('plate').hidden = false;
   $('file-name').textContent = current.name;
   $('count').textContent = current.count.toLocaleString('en-US');
-  $('count-label').textContent = current.kind === 'splats' ? 'splats' : 'points';
+  $('count-label').textContent = { splats: 'splats', points: 'points', mesh: 'triangles' }[current.kind];
   $('file-size').textContent = fmtBytes(current.size);
   $('pointsize-row').hidden = current.kind !== 'points';
+  $('units-row').hidden = current.kind !== 'mesh' || current.fixedUnit;
+  if (current.unit) $('model-units').value = current.unit;
 }
 
 // a file without a usable name: tell the type from its first bytes
@@ -148,6 +165,7 @@ function sniff(bytes) {
   if (s === 'ply\n' || s === 'ply\r') return 'ply';
   if (s === 'LASF') return 'las';
   if (b[0] === 0x50 && b[1] === 0x4b) return 'sog';   // a zip
+  if (s === 'ISO-') return 'step';
   return '';
 }
 
@@ -254,8 +272,11 @@ function updateUpLabel() {
 function chooseUp(up) {
   if (!current) return;
   orient(up, 0);
+  // remembered for this file, and as the fallback for others of its type; the last 300 files are kept
+  const byFile = Object.entries({ ...settings.upByFile, [current.fileKey]: up }).slice(-300);
+  settings.upByFile = Object.fromEntries(byFile);
   settings.upByType = { ...settings.upByType, [current.ext]: up };
-  setSettings({ upByType: settings.upByType });
+  setSettings({ upByFile: settings.upByFile, upByType: settings.upByType });
 }
 const upMenu = $('up-menu');
 const setMenu = (open) => { upMenu.hidden = !open; $('up-btn').setAttribute('aria-expanded', String(open)); };
@@ -279,6 +300,18 @@ unitButtons.forEach((b) => (b.onclick = () => { setUnits(b.dataset.units); setSe
 setUnits(settings.units);
 
 $('pointsize').oninput = (e) => viewer.setPointSize(Number(e.target.value));
+
+// a model's units (STL and OBJ files don't record them), so measurements come out in real lengths
+const UNIT_SCALE = { mm: 0.001, cm: 0.01, m: 1, in: 0.0254, ft: 0.3048 };
+$('model-units').onchange = (e) => {
+  if (!current) return;
+  current.unit = e.target.value;
+  measure.clear();
+  viewer.setUnitScale(UNIT_SCALE[current.unit]);
+  viewer.home();
+  settings.unitByType = { ...settings.unitByType, [current.ext]: current.unit };
+  setSettings({ unitByType: settings.unitByType });
+};
 
 // clicks on the view (not drags): measuring, and double-click to orbit around a point
 let down = null;

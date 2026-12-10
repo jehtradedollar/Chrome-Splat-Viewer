@@ -7,7 +7,7 @@ Copy these into the Chrome Web Store developer dashboard when you submit the ext
 **Name:** Splat Viewer
 
 **Summary (132 characters max):**
-Open Gaussian splats (.ply, .sog) and point clouds (.las, .laz) in a tab. Orbit, fly, look from the top and measure.
+View Gaussian splats, point clouds and 3D models (.ply, .sog, .las, .laz, .obj, .stl, .step) in a tab, and measure them.
 
 **Description:**
 
@@ -15,14 +15,15 @@ Splat Viewer opens 3D scans right in Chrome.
 
 Gaussian splats: .ply, .sog, .spz and .splat
 Point clouds: .las, .laz and .ply
+3D models: .obj, .stl, .step and .stp
 
 Open a scan by dropping it on the viewer tab, by clicking a link to one on a website, or by double-clicking it on your computer once Chrome is the default app for those files.
 
 In the viewer:
-• See how many splats or points the scan has
+• See how many splats, points or triangles it has
 • Orbit around it, fly through it with W A S D, or look straight down from the top
 • Go back to the opening view with Home
-• Turn the scan 90° and choose which axis points up (Z up, Y up, −Y up or −Z up)
+• Scans open the right way up, worked out from their shape. Turn the scan 90° or pick another up axis (Z up, Y up, −Y up or −Z up) any time
 • Measure between two points, with the horizontal and vertical distance, in metres or feet
 
 Files you open from your computer stay on your computer. Nothing is uploaded and nothing is tracked.
@@ -44,7 +45,7 @@ Regenerate them with `npm run build && npm run store-images`.
 
 ## Privacy practices tab
 
-**Single purpose:** View 3D scan files (Gaussian splats and point clouds) in the browser.
+**Single purpose:** View 3D scan and model files (Gaussian splats, point clouds and meshes) in the browser.
 
 **Permission justifications:**
 
@@ -53,7 +54,7 @@ Regenerate them with `npm run build && npm run store-images`.
 - `storage`: keeps your settings (units, up axis for each file type, and whether links and local files open in the viewer).
 - Host permission `<all_urls>`: scan files can be hosted on any website. The viewer needs to download the file you clicked from that site to show it. The extension does not read or change web pages.
 
-**Remote code:** No. All code is packaged in the extension.
+**Remote code:** No. All code is packaged in the extension. STEP files are read in a sandboxed extension page (`occt/sandbox.html`), because the bundled OpenCascade library generates functions at runtime; that page has no access to Chrome APIs.
 
 **Data usage:** The extension does not collect or use any user data. Tick none of the data types, and certify the three disclosures.
 

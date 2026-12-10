@@ -1,6 +1,6 @@
 // Background worker: opens the viewer from the toolbar button, the link menu, links to splat files on websites,
 // and local files opened in Chrome (a double-clicked .ply arrives as a file:// download, which is turned into a viewer tab).
-import { isSupported, EXTENSIONS } from './formats.js';
+import { isSupported, extOf, EXTENSIONS, TAKEOVER_TYPES } from './formats.js';
 import { getSettings } from './settings.js';
 
 const VIEWER = chrome.runtime.getURL('viewer.html');
@@ -39,6 +39,8 @@ async function maybeTakeOver(item) {
   const local = url.startsWith('file:');
   if (!local && !/^https?:/i.test(url)) return;
   if (!isSupported(url) && !isSupported(item.filename)) return;
+  const ext = isSupported(url) ? extOf(url) : extOf(item.filename);
+  if (!local && !TAKEOVER_TYPES.includes(ext)) return;
   const settings = await getSettings();
   if (local ? !settings.openLocalFiles : !settings.openLinks) return;
   handled.add(item.id);

@@ -16,6 +16,9 @@
   <p class="counts"><b id="count"></b> <span id="count-label"></span><span class="size" id="file-size"></span></p>
   <p class="note" id="file-note" hidden></p>
   <label class="pointsize" id="pointsize-row" hidden>Point size <input type="range" id="pointsize" min="1" max="8" step="0.5" value="2"></label>
+  <label class="pointsize" id="units-row" hidden>Model units
+    <select id="model-units"><option value="mm">millimetres</option><option value="cm">centimetres</option><option value="m">metres</option><option value="in">inches</option><option value="ft">feet</option></select>
+  </label>
 </section>
 
 <nav class="corner" aria-label="File">
@@ -64,9 +67,9 @@
 
 <section class="empty" id="empty">
   <h2>Open a scan</h2>
-  <p>Drop a Gaussian splat or point cloud anywhere in this window.</p>
+  <p>Drop a Gaussian splat, point cloud or 3D model anywhere in this window.</p>
   <button class="btn primary" id="choose-btn">Choose a file</button>
-  <p class="formats">Opens .ply, .sog, .spz, .splat, .las and .laz files. Files you open from this computer stay on it.</p>
+  <p class="formats">Opens .ply, .sog, .spz, .splat, .las, .laz, .obj, .stl, .step and .stp files. Files you open from this computer stay on it.</p>
 </section>
 
 <section class="notice" id="notice" role="alert" hidden>

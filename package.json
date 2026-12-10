@@ -1,6 +1,6 @@
 {
   "name": "chrome-splat-viewer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Chrome extension that opens Gaussian splats (.ply, .sog, .spz, .splat) and point clouds (.las, .laz, .ply).",
   "type": "module",
@@ -16,6 +16,7 @@
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@sparkjsdev/spark": "^2.4.0",
     "laz-perf": "^0.0.7",
+    "occt-import-js": "^0.0.23",
     "three": "^0.187.0"
   },
   "devDependencies": {

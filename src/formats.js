@@ -1,7 +1,11 @@
 // File types the viewer opens, by extension. Splats go to Spark; point clouds are drawn as points.
 export const SPLAT_TYPES = { ply: 'ply', sog: 'pcsogszip', spz: 'spz', splat: 'splat', ksplat: 'ksplat' };
 export const POINT_TYPES = ['las', 'laz'];
-export const EXTENSIONS = [...Object.keys(SPLAT_TYPES), ...POINT_TYPES];
+export const MESH_TYPES = ['obj', 'stl', 'step', 'stp'];
+export const EXTENSIONS = [...Object.keys(SPLAT_TYPES), ...POINT_TYPES, ...MESH_TYPES];
+// links to these open in the viewer instead of downloading; models (.obj, .stl, .step) are often downloaded to
+// keep, so for those the link menu's "Open in Splat Viewer" is used instead
+export const TAKEOVER_TYPES = [...Object.keys(SPLAT_TYPES), ...POINT_TYPES];
 
 // The extension of a file name or URL path, lower case, without the dot ('' when there is none).
 export function extOf(nameOrUrl) {
