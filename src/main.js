@@ -1,0 +1,362 @@
+// The viewer page: opening files, the plate, the toolbar, settings and keys.
+import './styles.css';
+import * as THREE from 'three';
+import { Viewer, UP_AXES } from './viewer.js';
+import { Measure } from './measure.js';
+import { SPLAT_TYPES, POINT_TYPES, EXTENSIONS, extOf } from './formats.js';
+import { readFile, readUrl, FileAccessError } from './source.js';
+import { readPlyHeader, parsePointPly } from './loaders/ply.js';
+import { getSettings, setSettings } from './settings.js';
+
+const $ = (id) => document.getElementById(id);
+const isExtension = !!globalThis.chrome?.runtime?.id;
+const canvas = $('view');
+const viewer = new Viewer(canvas);
+const measure = new Measure(viewer, { svg: $('overlay'), list: $('measure-list'), panel: $('measures') });
+let settings = await getSettings();
+let current = null;   // { name, ext, kind }
+let loading = false;
+
+$('file-input').accept = EXTENSIONS.map((e) => '.' + e).join(',');
+
+// ---------- messages ----------
+let toastTimer;
+function toast(text, ms = 2200) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
+}
+
+function notice(title, html, actions = [], kind = 'error') {
+  $('notice').className = 'notice ' + kind;
+  $('notice-title').textContent = title;
+  $('notice-text').innerHTML = html;
+  $('notice-actions').replaceChildren(...actions.map(([label, fn, primary]) => {
+    const b = document.createElement('button');
+    b.className = primary ? 'btn primary' : 'btn small';
+    b.textContent = label;
+    b.onclick = fn;
+    return b;
+  }));
+  $('notice').hidden = false;
+  $('empty').hidden = true;
+}
+const hideNotice = () => ($('notice').hidden = true);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function progress(f) {
+  const bar = $('loadbar');
+  bar.hidden = f == null;
+  bar.classList.toggle('busy', Number.isNaN(f));
+  if (f != null && !Number.isNaN(f)) bar.firstElementChild.style.width = Math.round(f * 100) + '%';
+}
+
+const fmtBytes = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
+
+// ---------- opening ----------
+async function openSource(getBytes, label) {
+  if (loading) return;
+  loading = true;
+  hideNotice();
+  $('empty').hidden = true;
+  $('plate').hidden = false;
+  $('file-name').textContent = label;
+  $('count').textContent = '';
+  $('count-label').textContent = 'Reading the file';
+  $('file-size').textContent = '';
+  $('file-note').hidden = true;
+  $('pointsize-row').hidden = true;
+  progress(0);
+  try {
+    const file = await getBytes((f) => progress(f * 0.7));
+    await show(file);
+  } catch (err) {
+    console.error(err);
+    if (current) restorePlate();
+    else $('plate').hidden = true;
+    if (err instanceof FileAccessError) fileAccessNotice();
+    else notice("Couldn't open this file", esc(err.message || err), [['Choose another file', () => $('file-input').click()]]);
+  } finally {
+    progress(null);
+    loading = false;
+  }
+}
+
+async function show({ name, bytes, size }) {
+  const ext = extOf(name) || sniff(bytes);
+  if (!EXTENSIONS.includes(ext)) throw new Error(`${name} isn't a file type this viewer opens. It opens .ply, .sog, .spz, .splat, .las and .laz.`);
+  $('count-label').textContent = 'Preparing the scan';
+  progress(NaN);
+  await new Promise((r) => setTimeout(r, 30));   // let the bar paint before the heavy work
+
+  measure.clear();
+  let count, kind, up, note = '';
+  if (POINT_TYPES.includes(ext)) {
+    const { loadLas } = await import('./loaders/las.js');
+    const cloud = await loadLas(bytes, (f) => progress(0.7 + f * 0.3));
+    count = viewer.showPoints(cloud);
+    kind = 'points';
+    up = 'z';
+    if (cloud.stride > 1) note = `Showing every ${cloud.stride === 2 ? 'second' : cloud.stride + 'th'} point of ${cloud.totalInFile.toLocaleString('en-US')}, to keep the tab responsive.`;
+    if (!cloud.hasColor) note = (note ? note + ' ' : '') + 'No colour in this file, so points are shaded by height.';
+  } else if (ext === 'ply') {
+    const header = readPlyHeader(bytes);
+    up = header.up;
+    if (header.isSplat) {
+      count = await viewer.showSplats({ bytes, fileType: SPLAT_TYPES.ply, name });
+      kind = 'splats';
+    } else {
+      const cloud = parsePointPly(bytes, header);
+      count = viewer.showPoints(cloud);
+      kind = 'points';
+      if (!cloud.hasColor) note = 'No colour in this file, so points are shaded by height.';
+    }
+  } else {
+    count = await viewer.showSplats({ bytes, fileType: SPLAT_TYPES[ext], name });
+    kind = 'splats';
+  }
+
+  // the up axis: one named in the file, else the last one chosen for this type, else a sensible default
+  up = (UP_AXES.includes(up) && up) || settings.upByType[ext] || (kind === 'points' ? 'z' : '-y');
+  current = { name, ext, kind, count, size };
+  viewer.setOrientation(up, 0);
+  updateUpLabel();
+  viewer.home();
+  restorePlate();
+  $('file-note').textContent = note;
+  $('file-note').hidden = !note;
+  document.title = `${name} – Splat Viewer`;
+  $('toolbar').classList.remove('idle');
+}
+
+function restorePlate() {
+  if (!current) return;
+  $('plate').hidden = false;
+  $('file-name').textContent = current.name;
+  $('count').textContent = current.count.toLocaleString('en-US');
+  $('count-label').textContent = current.kind === 'splats' ? 'splats' : 'points';
+  $('file-size').textContent = fmtBytes(current.size);
+  $('pointsize-row').hidden = current.kind !== 'points';
+}
+
+// a file without a usable name: tell the type from its first bytes
+function sniff(bytes) {
+  const b = bytes.subarray(0, 4);
+  const s = String.fromCharCode(...b);
+  if (s === 'ply\n' || s === 'ply\r') return 'ply';
+  if (s === 'LASF') return 'las';
+  if (b[0] === 0x50 && b[1] === 0x4b) return 'sog';   // a zip
+  return '';
+}
+
+function openFile(file) {
+  if (!file) return;
+  if (location.search) history.replaceState(null, '', location.pathname);
+  openSource((p) => readFile(file, p), file.name);
+}
+
+function openUrl(src) {
+  const name = decodeURIComponent(/#name=([^&]+)/.exec(src)?.[1] || '') || decodeURIComponent(src.split(/[?#]/)[0].split('/').pop() || src);
+  openSource((p) => readUrl(src, p), name);
+}
+
+// how to make a double-click open files here: the file access switch, then Chrome as the default app
+async function doubleClickNotice(welcome) {
+  const allowed = isExtension ? await chrome.extension.isAllowedFileSchemeAccess() : true;
+  const mac = /Mac/.test(navigator.platform);
+  const os = mac
+    ? 'In Finder, select a .ply file, choose File, then Get Info. Under Open with, pick Google Chrome and select Change All. Repeat for .sog, .las and .laz.'
+    : 'In File Explorer, right-click a .ply file and choose Open with, then Choose another app. Pick Google Chrome (or browse to chrome.exe) and tick Always. Repeat for .sog, .las and .laz.';
+  const steps = [
+    allowed ? null : 'Open the extension settings below and turn on <strong>Allow access to file URLs</strong>.',
+    os,
+    'Double-click a file. It opens in a new tab here.',
+  ].filter(Boolean);
+  notice(welcome ? 'Splat Viewer is ready' : 'Open files by double-clicking them',
+    `${welcome ? 'Drop a scan on this tab, or click the Splat Viewer button in the toolbar any time. ' : ''}To open scans straight from your computer:
+     <ol>${steps.map((s) => `<li>${s}</li>`).join('')}</ol>`,
+    [...(allowed ? [] : [['Open extension settings', () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }), true]]),
+     ['Choose a file', () => $('file-input').click(), allowed],
+     ['Close', () => { hideNotice(); if (!current) $('empty').hidden = false; }]], 'info');
+}
+
+function fileAccessNotice() {
+  const id = chrome.runtime.id;
+  notice('Allow this extension to open local files',
+    `Chrome keeps extensions away from files on your computer until you switch this on. It's a one-time setting.
+     <ol><li>Open the extension settings below.</li><li>Turn on <strong>Allow access to file URLs</strong>.</li><li>Come back to this tab and select Try again.</li></ol>`,
+    [['Open extension settings', () => chrome.tabs.create({ url: `chrome://extensions/?id=${id}` }), true],
+     ['Try again', () => location.reload()],
+     ['Choose the file instead', () => $('file-input').click()]], 'info');
+}
+
+$('open-btn').onclick = $('choose-btn').onclick = () => $('file-input').click();
+$('file-input').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+
+// drag and drop anywhere
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { dragDepth++; $('dropzone').hidden = false; } });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('dropzone').hidden = true; } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('dropzone').hidden = true;
+  const files = [...(e.dataTransfer?.files || [])];
+  const file = files.find((f) => EXTENSIONS.includes(extOf(f.name))) || files[0];
+  if (file) openFile(file);
+  else {
+    const url = e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain');
+    if (url && /^(https?|file):/i.test(url.trim())) openUrl(url.trim());
+  }
+});
+
+// installed as a web app and chosen to open a file
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    const handle = params.files?.[0];
+    if (handle) openFile(await handle.getFile());
+  });
+}
+
+// ---------- toolbar ----------
+const modeButtons = [...document.querySelectorAll('[data-mode]')];
+function setMode(mode) {
+  viewer.setMode(mode);
+  modeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  canvas.classList.toggle('flying', mode === 'fly');
+  if (mode === 'fly') toast('Drag to look. W A S D to move, Q and E for down and up.', 3200);
+}
+modeButtons.forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+viewer.fly.onSpeed = (s) => toast(`Speed ${s < 10 ? s.toFixed(1) : Math.round(s)} m/s`, 1000);
+
+$('home-btn').onclick = () => viewer.home();
+
+function orient(up, turns) {
+  if (!current) return;
+  const before = viewer.holder.quaternion.clone();
+  viewer.setOrientation(up, turns);
+  const delta = new THREE.Matrix4().makeRotationFromQuaternion(viewer.holder.quaternion.clone().multiply(before.invert()));
+  measure.transform(delta);
+  measure.renderList();
+  updateUpLabel();
+  viewer.home();
+}
+$('turn-btn').onclick = () => orient(viewer.up, viewer.turns + 1);
+
+const upNames = { z: 'Z up', y: 'Y up', '-y': '−Y up', '-z': '−Z up' };
+function updateUpLabel() {
+  $('up-label').textContent = upNames[viewer.up];
+  document.querySelectorAll('[data-up]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.up === viewer.up)));
+}
+function chooseUp(up) {
+  if (!current) return;
+  orient(up, 0);
+  settings.upByType = { ...settings.upByType, [current.ext]: up };
+  setSettings({ upByType: settings.upByType });
+}
+const upMenu = $('up-menu');
+const setMenu = (open) => { upMenu.hidden = !open; $('up-btn').setAttribute('aria-expanded', String(open)); };
+$('up-btn').onclick = (e) => { e.stopPropagation(); setMenu(upMenu.hidden); };
+document.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => { chooseUp(b.dataset.up); setMenu(false); }));
+
+function setMeasuring(on) {
+  measure.setActive(on);
+  $('measure-btn').setAttribute('aria-pressed', String(on));
+  canvas.classList.toggle('measuring', on);
+  if (on && !measure.items.length) toast('Click two points on the scan.');
+}
+$('measure-btn').onclick = () => setMeasuring(!measure.active);
+$('clear-measures').onclick = () => measure.clear();
+const unitButtons = [...document.querySelectorAll('[data-units]')];
+function setUnits(u) {
+  measure.setUnits(u);
+  unitButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.units === u)));
+}
+unitButtons.forEach((b) => (b.onclick = () => { setUnits(b.dataset.units); setSettings({ units: b.dataset.units }); }));
+setUnits(settings.units);
+
+$('pointsize').oninput = (e) => viewer.setPointSize(Number(e.target.value));
+
+// clicks on the view (not drags): measuring, and double-click to orbit around a point
+let down = null;
+canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button }; closePopovers(); });
+canvas.addEventListener('pointermove', (e) => { if (measure.active) measure.hover(e.clientX, e.clientY); });
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || down.button !== 0) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  if (moved < 5 && performance.now() - down.t < 600 && measure.active) {
+    const msg = measure.click(e.clientX, e.clientY);
+    if (msg) toast(msg);
+  }
+  down = null;
+});
+canvas.addEventListener('dblclick', (e) => {
+  if (measure.active || viewer.mode === 'fly') return;
+  const p = viewer.pick(e.clientX, e.clientY);
+  if (!p) return;
+  const offset = viewer.camera.position.clone().sub(viewer.orbit.target);
+  viewer.flyTo(p.clone().add(offset), p);
+});
+
+// ---------- popovers ----------
+function togglePopover(id, btn) {
+  const el = $(id), open = el.hidden;
+  closePopovers();
+  el.hidden = !open;
+  $(btn).setAttribute('aria-expanded', String(open));
+  if (open && id === 'settings') refreshSettings();
+}
+function closePopovers() {
+  for (const [id, btn] of [['settings', 'settings-btn'], ['help', 'help-btn']]) { $(id).hidden = true; $(btn).setAttribute('aria-expanded', 'false'); }
+  setMenu(false);
+}
+$('settings-btn').onclick = (e) => { e.stopPropagation(); togglePopover('settings', 'settings-btn'); };
+$('help-btn').onclick = (e) => { e.stopPropagation(); togglePopover('help', 'help-btn'); };
+document.addEventListener('click', (e) => { if (!e.target.closest('.popover, .menu, .menu-wrap')) closePopovers(); });
+
+async function refreshSettings() {
+  $('set-links').checked = settings.openLinks;
+  $('set-local').checked = settings.openLocalFiles;
+  if (!isExtension) {
+    $('set-links').closest('label').hidden = $('set-local').closest('label').hidden = true;
+    return;
+  }
+  const allowed = await chrome.extension.isAllowedFileSchemeAccess();
+  $('access').hidden = allowed || !settings.openLocalFiles;
+  $('access-ok').hidden = !allowed;
+}
+$('set-links').onchange = (e) => { settings.openLinks = e.target.checked; setSettings({ openLinks: e.target.checked }); };
+$('set-local').onchange = (e) => { settings.openLocalFiles = e.target.checked; setSettings({ openLocalFiles: e.target.checked }); refreshSettings(); };
+$('dblclick-btn').onclick = () => { closePopovers(); doubleClickNotice(false); };
+$('access-btn').onclick = () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
+
+// ---------- keys ----------
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea')) return;
+  const k = e.key.toLowerCase();
+  if (viewer.mode === 'fly' && ['w', 'a', 's', 'd', 'q', 'e'].includes(k)) return;
+  if (k === 'escape') {
+    if (!measure.cancel()) { if (measure.active) setMeasuring(false); closePopovers(); }
+    return;
+  }
+  if (k === '?' || (k === '/' && e.shiftKey)) return togglePopover('help', 'help-btn');
+  if (k === 'o') return $('file-input').click();
+  if (!current) return;
+  if (k === '1') setMode('orbit');
+  else if (k === '2') setMode('fly');
+  else if (k === '3') setMode('top');
+  else if (k === 'h') viewer.home();
+  else if (k === 'r') orient(viewer.up, viewer.turns + 1);
+  else if (k === 'u') chooseUp(UP_AXES[(UP_AXES.indexOf(viewer.up) + 1) % UP_AXES.length]);
+  else if (k === 'm') setMeasuring(!measure.active);
+  else if (k === 'backspace' || k === 'delete') measure.removeLast();
+});
+
+// ---------- start ----------
+const params = new URLSearchParams(location.search);
+if (params.get('src')) openUrl(params.get('src'));
+else if (params.has('welcome')) { history.replaceState(null, '', location.pathname); doubleClickNotice(true); }
+window.splatViewer = { viewer, measure, openUrl, get current() { return current; } };   // for tests and the console

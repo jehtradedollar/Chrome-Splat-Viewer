@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splat Viewer</title>
+<link rel="icon" href="icons/icon32.png">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="3D view"></canvas>
+<svg id="overlay" aria-hidden="true"></svg>
+<div id="loadbar" hidden><i></i></div>
+
+<section class="plate" id="plate" hidden aria-live="polite">
+  <h1 id="file-name"></h1>
+  <p class="counts"><b id="count"></b> <span id="count-label"></span><span class="size" id="file-size"></span></p>
+  <p class="note" id="file-note" hidden></p>
+  <label class="pointsize" id="pointsize-row" hidden>Point size <input type="range" id="pointsize" min="1" max="8" step="0.5" value="2"></label>
+</section>
+
+<nav class="corner" aria-label="File">
+  <button class="btn" id="open-btn" title="Open a file (O)">
+    <svg viewBox="0 0 20 20"><path d="M3 5.5h5l1.5 2H17v7.5H3z"/></svg>Open
+  </button>
+  <button class="btn icon" id="settings-btn" title="Settings" aria-haspopup="dialog" aria-expanded="false">
+    <svg viewBox="0 0 20 20"><path d="M4 6h12M4 14h12"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>
+  </button>
+  <button class="btn icon" id="help-btn" title="Controls and shortcuts (?)" aria-haspopup="dialog" aria-expanded="false">
+    <svg viewBox="0 0 20 20"><path d="M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7"/><circle cx="10" cy="14.8" r=".4"/></svg>
+  </button>
+</nav>
+<input type="file" id="file-input" hidden>
+
+<div class="popover" id="settings" role="dialog" aria-label="Settings" hidden>
+  <h2>Settings</h2>
+  <label class="toggle"><input type="checkbox" id="set-links"><span>Open splat and point cloud links from websites here</span></label>
+  <label class="toggle"><input type="checkbox" id="set-local"><span>Open local files here when Chrome opens them</span></label>
+  <div class="access" id="access" hidden>
+    <p>To open files you double-click, Chrome needs <strong>Allow access to file URLs</strong> switched on for this extension.</p>
+    <button class="btn small" id="access-btn">Open extension settings</button>
+  </div>
+  <p class="quiet" id="access-ok" hidden>Chrome lets this extension open local files.</p>
+  <button class="link" id="dblclick-btn">How to open files by double-clicking them</button>
+</div>
+
+<div class="popover" id="help" role="dialog" aria-label="Controls and shortcuts" hidden>
+  <h2>Controls</h2>
+  <dl>
+    <dt>Orbit</dt><dd>Drag to turn, right-drag or shift-drag to pan, scroll to zoom. Double-click to orbit around a point.</dd>
+    <dt>Fly</dt><dd>Drag to look, W A S D to move, Q and E to go down and up, scroll to change speed, hold Shift to go faster.</dd>
+    <dt>Top</dt><dd>Drag to pan, right-drag to turn, scroll to zoom.</dd>
+    <dt>Measure</dt><dd>Click two points. Esc cancels, Backspace removes the last measurement.</dd>
+  </dl>
+  <h2>Keys</h2>
+  <ul class="keys">
+    <li><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Orbit, fly, top</li>
+    <li><kbd>H</kbd> Home view</li>
+    <li><kbd>R</kbd> Turn the scan 90°</li>
+    <li><kbd>U</kbd> Next up axis</li>
+    <li><kbd>M</kbd> Measure</li>
+    <li><kbd>O</kbd> Open a file</li>
+  </ul>
+</div>
+
+<section class="empty" id="empty">
+  <h2>Open a scan</h2>
+  <p>Drop a Gaussian splat or point cloud anywhere in this window.</p>
+  <button class="btn primary" id="choose-btn">Choose a file</button>
+  <p class="formats">Opens .ply, .sog, .spz, .splat, .las and .laz files. Files you open from this computer stay on it.</p>
+</section>
+
+<section class="notice" id="notice" role="alert" hidden>
+  <h2 id="notice-title"></h2>
+  <p id="notice-text"></p>
+  <div class="row" id="notice-actions"></div>
+</section>
+
+<div class="dropzone" id="dropzone" hidden><span>Drop to open</span></div>
+
+<section class="measures" id="measures" hidden aria-label="Measurements">
+  <header>
+    <h2>Measurements</h2>
+    <div class="seg units" role="group" aria-label="Units">
+      <button data-units="m" aria-pressed="true">m</button><button data-units="ft" aria-pressed="false">ft</button>
+    </div>
+  </header>
+  <ol id="measure-list"></ol>
+  <footer><span class="quiet">Assumes the scan is in metres</span><button class="link" id="clear-measures">Clear</button></footer>
+</section>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<footer class="toolbar idle" id="toolbar" aria-label="View tools">
+  <div class="seg modes" role="group" aria-label="Camera">
+    <button data-mode="orbit" aria-pressed="true" title="Orbit (1)">
+      <svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="3.2"/><circle cx="10" cy="10" r="1.6"/></svg>Orbit</button>
+    <button data-mode="fly" aria-pressed="false" title="Fly (2)">
+      <svg viewBox="0 0 20 20"><path d="M3 11.5 17 5l-4.5 11-2.2-4.3z"/></svg>Fly</button>
+    <button data-mode="top" aria-pressed="false" title="Top view (3)">
+      <svg viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="1"/><path d="M10 7v6M7 10h6"/></svg>Top</button>
+  </div>
+  <div class="group">
+    <button class="tool" id="home-btn" title="Home view (H)">
+      <svg viewBox="0 0 20 20"><path d="M3.5 9.5 10 4l6.5 5.5M5.5 8v8h9V8"/></svg>Home</button>
+    <button class="tool" id="turn-btn" title="Turn the scan 90° (R)">
+      <svg viewBox="0 0 20 20"><path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9"/><path d="M14.5 3v3.6h-3.6"/></svg>90°</button>
+    <div class="menu-wrap">
+      <button class="tool" id="up-btn" aria-haspopup="menu" aria-expanded="false" title="Which axis points up (U)">
+        <svg viewBox="0 0 20 20"><path d="M10 16V4M6.5 7.5 10 4l3.5 3.5M5 16h10"/></svg><span id="up-label">Z up</span>
+        <svg class="caret" viewBox="0 0 20 20"><path d="m7 8 3 3 3-3"/></svg></button>
+      <div class="menu" id="up-menu" role="menu" hidden>
+        <button role="menuitemradio" data-up="z">Z up <small>Drones, LiDAR, survey</small></button>
+        <button role="menuitemradio" data-up="y">Y up <small>Game engines, glTF</small></button>
+        <button role="menuitemradio" data-up="-y">−Y up <small>Most 3DGS training output</small></button>
+        <button role="menuitemradio" data-up="-z">−Z up</button>
+      </div>
+    </div>
+  </div>
+  <button class="tool measure" id="measure-btn" aria-pressed="false" title="Measure (M)">
+    <svg viewBox="0 0 20 20"><path d="M3 13.5 13.5 3 17 6.5 6.5 17z"/><path d="m6 10.5 1.5 1.5M8.5 8l1.5 1.5M11 5.5l1.5 1.5"/></svg>Measure</button>
+</footer>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
