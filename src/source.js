@@ -14,6 +14,7 @@ export async function readFile(file, onProgress, others = []) {
     const f = byName.get(baseName(name.replace(/\\/g, '/')).toLowerCase());
     return f ? new Uint8Array(await f.arrayBuffer()) : null;
   };
+  resolve.images = others.map((f) => f.name).filter((n) => /\.(png|jpe?g|webp|bmp|gif|tga)$/i.test(n));
   return { name: file.name, bytes, size: file.size, resolve };
 }
 
@@ -32,6 +33,7 @@ export async function readUrl(src, onProgress) {
       try { return await read(near); } catch { return await read(new URL(baseName(rel), url).href); }
     } catch { return null; }
   };
+  resolve.fromUrl = true;
   return { name, bytes, size: bytes.byteLength, url, resolve };
 }
 

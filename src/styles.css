@@ -63,6 +63,7 @@ button { font: inherit; color: inherit; }
 .counts b { color: var(--ink); font: 600 20px/1 var(--cond); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .counts .size { margin-left: 14px; }
 .note { margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+#folder-btn { margin-top: 8px; }
 .pointsize { margin-top: 8px; display: flex; align-items: center; gap: 10px; font: 500 13px var(--cond); color: var(--ink-2); }
 .pointsize input { flex: 1; accent-color: var(--ink); }
 .pointsize select { flex: 1; height: 28px; border: 1px solid var(--rule); border-radius: 5px; background: var(--white); color: var(--ink); font: 500 13px var(--cond); padding: 0 6px; }

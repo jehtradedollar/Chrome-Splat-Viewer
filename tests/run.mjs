@@ -116,6 +116,43 @@ if (want('textured')) {
     log(`textured obj ${label}`, !r.error && ok && !errors.length, r.error || `${t.maps} textures${t.note ? ', note: ' + t.note.slice(0, 50) : ''}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
     await page.close();
   }
+  // an .obj picked by itself: Find textures asks for its folder (the folder picker is stood in for here, as a
+  // headless browser can't show it) and the model opens again with its textures
+  {
+    const page = await ctx.newPage();
+    await page.goto(viewerUrl);
+    await page.locator('#file-input').setInputFiles(join(dir, 'crate.obj'));
+    await waitLoaded(page);
+    const before = await texturedState(page);
+    const buttonShown = await page.locator('#folder-btn').isVisible();
+    const folder = ['crate.obj', 'crate.mtl', 'crate_diffuse.png'].map((f) => [f, readFileSync(join(dir, f)).toString('base64')]);
+    await page.evaluate((folder) => {
+      const files = folder.map(([name, b64]) => new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name));
+      window.showDirectoryPicker = async () => ({ async *values() { for (const f of files) yield { kind: 'file', getFile: async () => f }; } });
+    }, folder);
+    await page.click('#folder-btn');
+    await page.waitForTimeout(3000);
+    const after = await texturedState(page);
+    await page.screenshot({ path: join(out, 'textured-find-in-folder.png') });
+    log('obj picked alone finds textures in its folder', before.maps === 0 && buttonShown && after.maps > 0 && !after.note, `button ${buttonShown}, textures ${before.maps} then ${after.maps}`);
+    await page.close();
+  }
+  // an .obj with no .mtl and a .png beside it with the same name, opened through the Open dialog and from disk
+  {
+    const page = await ctx.newPage();
+    await page.goto(viewerUrl);
+    const accept = await page.locator('#file-input').getAttribute('accept');
+    await page.locator('#file-input').setInputFiles(['scan.obj', 'scan.png'].map((f) => join(samples, 'textured_nomtl', f)));
+    const r = await waitLoaded(page);
+    const t = r.error ? {} : await texturedState(page);
+    log('obj with a png and no mtl', !r.error && t.maps > 0 && /\.png/.test(accept) && /\.mtl/.test(accept), r.error || `${t.maps} textures, dialog allows png and mtl: ${/\.png/.test(accept) && /\.mtl/.test(accept)}`);
+    await page.screenshot({ path: join(out, 'textured-png-no-mtl.png') });
+    await page.goto(`${viewerUrl}?src=${encodeURIComponent('file://' + join(samples, 'textured_nomtl', 'scan.obj'))}`);
+    const r2 = await waitLoaded(page);
+    const t2 = r2.error ? {} : await texturedState(page);
+    log('obj from disk finds the png beside it', !r2.error && t2.maps > 0, r2.error || `${t2.maps} textures`);
+    await page.close();
+  }
   const page = await ctx.newPage();
   await page.goto(`${viewerUrl}?src=${encodeURIComponent('file://' + join(dir, 'crate.obj'))}`);
   const r = await waitLoaded(page);

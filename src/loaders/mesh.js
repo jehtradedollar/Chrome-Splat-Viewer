@@ -37,7 +37,7 @@ function addEdges(group) {
 const MAP_KEYS = /^\s*(map_kd|map_ka|map_ks|map_ns|map_d|map_bump|bump|disp|norm|map_ke|refl)\s+(.+)$/i;
 
 // an .obj, with its .mtl materials and texture images when they can be found (resolve(name) returns their bytes)
-export async function loadObj(bytes, resolve = async () => null) {
+export async function loadObj(bytes, resolve = async () => null, fileName = '') {
   const text = new TextDecoder().decode(bytes);
   const missing = [];
   let materials = null, textured = false;
@@ -81,6 +81,26 @@ export async function loadObj(bytes, resolve = async () => null) {
     const hasColor = !!g.attributes.color;
     if (!materials) o.material = material(hasColor ? 0xffffff : BASE, hasColor);
   });
+  // no texture from an .mtl, but the model has texture coordinates and an image came with it (picked or dropped
+  // together, or beside it with the same name, such as scan.obj and scan.png): wrap that image on
+  let hasUv = false;
+  group.traverse((o) => { if (o.isMesh && o.geometry.attributes.uv) hasUv = true; });
+  if (!textured && hasUv) {
+    const base = fileName.replace(/\.[^.]+$/, '');
+    const candidates = [...(resolve.images || []), ...(base ? ['png', 'jpg', 'jpeg', 'webp'].map((e) => `${base}.${e}`) : [])];
+    for (const c of candidates) {
+      const img = await resolve(c);
+      if (!img) continue;
+      const url = URL.createObjectURL(new Blob([img], { type: mime(c) }));
+      urls.push(url);
+      const tex = await (/\.tga$/i.test(c) ? new TGALoader() : new THREE.TextureLoader()).loadAsync(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      group.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, metalness: 0, side: THREE.DoubleSide }); });
+      textured = true;
+      missing.length = 0;   // the model shows its texture, so nothing to report
+      break;
+    }
+  }
   if (!textured) addEdges(group);
   group.userData.blobUrls = urls;
   return { kind: 'mesh', object: group, count: triangles(group), up: 'y', unit: 'm', info: 'OBJ model', missing, textured };

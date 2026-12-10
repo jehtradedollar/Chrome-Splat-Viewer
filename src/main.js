@@ -18,7 +18,9 @@ let settings = await getSettings();
 let current = null;   // { name, ext, kind }
 let loading = false;
 
-$('file-input').accept = EXTENSIONS.map((e) => '.' + e).join(',');
+// scans and models, plus the files an .obj brings with it (its .mtl and texture images)
+const COMPANIONS = ['mtl', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tga'];
+$('file-input').accept = [...EXTENSIONS, ...COMPANIONS].map((e) => '.' + e).join(',');
 
 // ---------- messages ----------
 let toastTimer;
@@ -78,7 +80,7 @@ async function openSource(getBytes, label) {
     if (current) restorePlate();
     else $('plate').hidden = true;
     if (err instanceof FileAccessError) fileAccessNotice();
-    else notice("Couldn't open this file", esc(err.message || err), [['Choose another file', () => $('file-input').click()]]);
+    else notice("Couldn't open this file", esc(err.message || err), [['Choose another file', chooseFiles]]);
   } finally {
     progress(null);
     loading = false;
@@ -93,13 +95,17 @@ async function show({ name, bytes, size, resolve }) {
   await new Promise((r) => setTimeout(r, 30));   // let the bar paint before the heavy work
 
   measure.clear();
-  let count, kind, up, note = '', unit = null, fixedUnit = false, trustUp = false;
+  let count, kind, up, note = '', unit = null, fixedUnit = false, trustUp = false, showFolderButton = false;
   if (MESH_TYPES.includes(ext)) {
     const { loadObj, loadStl, loadStep } = await import('./loaders/mesh.js');
-    const model = ext === 'obj' ? await loadObj(bytes, resolve) : ext === 'stl' ? loadStl(bytes) : await loadStep(bytes);
+    const model = ext === 'obj' ? await loadObj(bytes, resolve, name) : ext === 'stl' ? loadStl(bytes) : await loadStep(bytes);
     if (model.missing?.length) {
       const list = model.missing.slice(0, 4).join(', ') + (model.missing.length > 4 ? ` and ${model.missing.length - 4} more` : '');
-      note = `Couldn't find ${list}, so the model shows without ${model.textured ? 'some of its textures' : 'its materials'}. Open the .obj together with its .mtl and images, or drop their whole folder here.`;
+      const canAsk = !!lastLocal && !!window.showDirectoryPicker && !resolve?.fromUrl;
+      note = canAsk
+        ? `Couldn't find ${list}, so the model shows without ${model.textured ? 'some of its textures' : 'its materials'}. Select Find textures and choose the model's folder.`
+        : `Couldn't find ${list}, so the model shows without ${model.textured ? 'some of its textures' : 'its materials'}. Check they're in the same folder as the model.`;
+      showFolderButton = canAsk;
     }
     count = viewer.showMesh(model);
     kind = 'mesh';
@@ -149,6 +155,7 @@ async function show({ name, bytes, size, resolve }) {
   restorePlate();
   $('file-note').textContent = note;
   $('file-note').hidden = !note;
+  $('folder-btn').hidden = !showFolderButton;
   document.title = `${name} – Splat Viewer`;
   $('toolbar').classList.remove('idle');
 }
@@ -177,14 +184,41 @@ function sniff(bytes) {
 }
 
 // one or more files: the scan or model among them opens, and the rest (an .obj's .mtl and textures) come along
-function openFiles(files) {
+// the last file opened from this computer, and its handle when Chrome gave one, so its folder can be searched
+let lastLocal = null;
+function openFiles(files, handles = []) {
   files = [...files];
-  const file = files.find((f) => EXTENSIONS.includes(extOf(f.name))) || files[0];
+  const i = Math.max(0, files.findIndex((f) => EXTENSIONS.includes(extOf(f.name))));
+  const file = files[i];
   if (!file) return;
+  lastLocal = { file, handle: handles[i] || null, files };
   if (location.search) history.replaceState(null, '', location.pathname);
   openSource((p) => readFile(file, p, files), file.name);
 }
 const openFile = (file) => file && openFiles([file]);
+
+// Opened from the Open dialog or a drop, a page only gets the file itself, not its folder. When a model's
+// .mtl or textures are missing, one click asks Chrome for read access to the folder (the folder picker starts in
+// the model's own folder), and the model opens again with everything in it and its subfolders.
+async function findInFolder() {
+  if (!lastLocal || !window.showDirectoryPicker) return;
+  let dir;
+  try {
+    dir = await window.showDirectoryPicker({ id: 'model-folder', mode: 'read', ...(lastLocal.handle ? { startIn: lastLocal.handle } : {}) });
+  } catch { return; }   // closed without choosing
+  const found = [];
+  const walk = async (d, depth) => {
+    for await (const entry of d.values()) {
+      if (found.length > 5000) return;
+      if (entry.kind === 'file') found.push(await entry.getFile());
+      else if (depth < 3) await walk(entry, depth + 1);
+    }
+  };
+  await walk(dir, 0);
+  const { file, handle, files } = lastLocal;
+  openFiles([file, ...files.filter((f) => f !== file), ...found], [handle]);
+}
+$('folder-btn').onclick = findInFolder;
 
 // a dropped folder: every file in it and its subfolders
 async function filesFromDrop(dt) {
@@ -227,7 +261,7 @@ async function doubleClickNotice(welcome) {
     `${welcome ? 'Drop a scan on this tab, or click the Splat Viewer button in the toolbar any time. ' : ''}To open scans straight from your computer:
      <ol>${steps.map((s) => `<li>${s}</li>`).join('')}</ol>`,
     [...(allowed ? [] : [['Open extension settings', () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }), true]]),
-     ['Choose a file', () => $('file-input').click(), allowed],
+     ['Choose a file', chooseFiles, allowed],
      ['Close', () => { hideNotice(); if (!current) $('empty').hidden = false; }]], 'info');
 }
 
@@ -238,10 +272,23 @@ function fileAccessNotice() {
      <ol><li>Open the extension settings below.</li><li>Turn on <strong>Allow access to file URLs</strong>.</li><li>Come back to this tab and select Try again.</li></ol>`,
     [['Open extension settings', () => chrome.tabs.create({ url: `chrome://extensions/?id=${id}` }), true],
      ['Try again', () => location.reload()],
-     ['Choose the file instead', () => $('file-input').click()]], 'info');
+     ['Choose the file instead', chooseFiles]], 'info');
 }
 
-$('open-btn').onclick = $('choose-btn').onclick = () => $('file-input').click();
+// the Open dialog: Chrome's file picker where it's available, as it hands back a handle that lets the folder
+// prompt start in the model's folder; the plain file input otherwise
+async function chooseFiles() {
+  if (!window.showOpenFilePicker) return $('file-input').click();
+  let handles;
+  try {
+    handles = await window.showOpenFilePicker({
+      id: 'open-scan', multiple: true,
+      types: [{ description: 'Scans, models and textures', accept: { 'application/octet-stream': [...EXTENSIONS, ...COMPANIONS].map((e) => '.' + e) } }],
+    });
+  } catch { return; }   // closed without choosing
+  openFiles(await Promise.all(handles.map((h) => h.getFile())), handles);
+}
+$('open-btn').onclick = $('choose-btn').onclick = chooseFiles;
 $('file-input').multiple = true;
 $('file-input').onchange = (e) => { openFiles(e.target.files); e.target.value = ''; };
 
@@ -256,8 +303,9 @@ addEventListener('drop', async (e) => {
   $('dropzone').hidden = true;
   const dt = e.dataTransfer;
   const url = dt?.getData('text/uri-list') || dt?.getData('text/plain');
+  const handles = dt && dt.items.length === 1 && dt.items[0].getAsFileSystemHandle ? [await dt.items[0].getAsFileSystemHandle().catch(() => null)] : [];
   const files = dt ? await filesFromDrop(dt) : [];
-  if (files.length) openFiles(files);
+  if (files.length) openFiles(files, handles[0]?.kind === 'file' ? handles : []);
   else {
     if (url && /^(https?|file):/i.test(url.trim())) openUrl(url.trim());
   }
@@ -408,7 +456,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (k === '?' || (k === '/' && e.shiftKey)) return togglePopover('help', 'help-btn');
-  if (k === 'o') return $('file-input').click();
+  if (k === 'o') return chooseFiles();
   if (!current) return;
   if (k === '1') setMode('orbit');
   else if (k === '2') setMode('fly');

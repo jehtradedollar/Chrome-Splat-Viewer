@@ -29,11 +29,14 @@ What's in the viewer:
 
 An `.obj` names its `.mtl` file, which names its texture images. The viewer finds them when you:
 
-- pick the `.obj`, `.mtl` and images together in **Open** (or drop them together),
-- drop the model's whole folder on the tab, or
-- double-click the `.obj` on your computer or open it from a website, with the other files beside it.
+- double-click the `.obj` on your computer or open it from a website: files beside it are found on their own,
+- pick just the `.obj` in **Open**: if its textures are missing, select **Find textures** and confirm the model's
+  folder (Chrome asks once, because a page can't look in a folder without permission; the folder picker starts there),
+- pick the `.obj`, `.mtl` and images together, or drop them or their whole folder on the tab.
 
-If some are missing, the model opens without them and the viewer lists what it couldn't find.
+An `.obj` with texture coordinates but no `.mtl` gets the image that came with it, or one beside it with the same
+name (`scan.obj` and `scan.png`). PNG, JPEG, WebP, BMP, GIF and TGA textures load.
+If files are still missing, the model opens without them and the viewer lists what it couldn't find.
 
 ## Ways to open a file
 
