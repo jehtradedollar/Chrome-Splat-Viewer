@@ -81,11 +81,12 @@ export class Viewer {
   clear() {
     if (this.object) {
       this.holder.remove(this.object);
+      for (const u of this.object.userData?.blobUrls || []) URL.revokeObjectURL(u);
       this.object.dispose?.();
       this.object.traverse?.((o) => {
         if (o === this.object && o.dispose) return;
         o.geometry?.dispose();
-        [].concat(o.material || []).forEach((m) => m.dispose());
+        [].concat(o.material || []).forEach((m) => { m.map?.dispose(); m.dispose(); });
       });
     }
     this.object = null;
@@ -221,7 +222,7 @@ export class Viewer {
   home() {
     const { center, size, radius } = this.bounds;
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const fit = Math.max(radius / Math.sin(fov / 2), (Math.max(size.x, size.z) / 2) / Math.tan((fov * Math.min(1, this.camera.aspect)) / 2)) * 0.92;
+    const fit = Math.max(radius / Math.sin(fov / 2), (Math.max(size.x, size.z) / 2) / Math.tan((fov * Math.min(1, this.camera.aspect)) / 2)) * (this.kind === 'mesh' ? 1.25 : 0.92);   // models have hard edges, scans fuzzy ones
     const az = Math.PI / 4, el = THREE.MathUtils.degToRad(this.mode === 'top' ? 89.9 : 28);
     const dir = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     if (this.mode === 'top') dir.set(0, 1, 0.0001);

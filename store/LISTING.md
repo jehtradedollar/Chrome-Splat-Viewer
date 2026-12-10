@@ -15,7 +15,7 @@ Splat Viewer opens 3D scans right in Chrome.
 
 Gaussian splats: .ply, .sog, .spz and .splat
 Point clouds: .las, .laz and .ply
-3D models: .obj, .stl, .step and .stp
+3D models: .obj (with textures), .stl, .step and .stp
 
 Open a scan by dropping it on the viewer tab, by clicking a link to one on a website, or by double-clicking it on your computer once Chrome is the default app for those files.
 

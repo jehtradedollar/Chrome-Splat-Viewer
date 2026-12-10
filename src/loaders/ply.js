@@ -31,7 +31,6 @@ export function readPlyHeader(bytes) {
   header.dataStart = new TextEncoder().encode(head.slice(0, nl + 1)).length;
   header.vertex = header.elements.find((e) => e.name === 'vertex');
   const names = new Set(header.vertex?.props.map((p) => p.name));
-  header.isSplat = names.has('scale_0') && names.has('opacity') && names.has('rot_0');
   // an up axis named in a comment, such as "z up" or "y-up"
   const m = header.comments.join(' ').toLowerCase().match(/\b([-+]?)([xyz])[\s-]?up\b/);
   header.up = m ? (m[1] === '-' ? '-' : '') + m[2] : null;

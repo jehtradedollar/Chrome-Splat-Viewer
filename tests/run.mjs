@@ -81,7 +81,7 @@ if (want('empty')) {
 
 // 2. each sample through the file picker
 // the up axis each sample should open with (pole.ply's header says z up, but the scan is -Y up)
-const UP = { 'pole.ply': '-y', 'pole.sog': '-y', 'pine.ply': 'z', 'pole_rgb.las': 'z', 'pole_rgb.laz': 'z', 'pole_v14.laz': 'z', 'cloud.ply': 'z', 'bracket.obj': 'y', 'bracket.stl': 'z', 'bracket.step': 'z' };
+const UP = { 'variant_linear_opacity.ply': '-y', 'variant_2dgs.ply': '-y', 'variant_rgb.ply': '-y', 'variant_double_be.ply': '-y', 'variant_compressed.compressed.ply': '-y', 'scene.ply': null, 'pole.ply': '-y', 'pole.sog': '-y', 'pine.ply': 'z', 'pole_rgb.las': 'z', 'pole_rgb.laz': 'z', 'pole_v14.laz': 'z', 'cloud.ply': 'z', 'bracket.obj': 'y', 'bracket.stl': 'z', 'bracket.step': 'z' };
 for (const file of Object.keys(UP)) {
   if (!want(file) || !existsSync(join(samples, file))) continue;
   const page = await ctx.newPage();
@@ -90,7 +90,37 @@ for (const file of Object.keys(UP)) {
   await page.locator('#file-input').setInputFiles(join(samples, file));
   const r = await waitLoaded(page);
   await page.screenshot({ path: join(out, `open-${file}.png`) });
-  log(`open ${file}`, !r.error && r.count > 0 && !errors.length && r.up === UP[file], r.error || `${r.count} ${r.kind}, up ${r.up}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
+  // every splat layout must open as splats, not as a point cloud
+  const kindOk = !file.startsWith('variant_') && file !== 'scene.ply' || r.kind === 'splats';
+  log(`open ${file}`, !r.error && r.count > 0 && !errors.length && kindOk && (UP[file] === null || r.up === UP[file]), r.error || `${r.count} ${r.kind}, up ${r.up}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
+  await page.close();
+}
+
+// 2b. a textured .obj: picked together with its .mtl and image, picked alone, and opened from disk (textures found beside it)
+if (want('textured')) {
+  const dir = join(samples, 'textured');
+  const texturedState = (page) => page.evaluate(() => {
+    let maps = 0;
+    window.splatViewer.viewer.object.traverse((o) => { if (o.isMesh) [].concat(o.material).forEach((m) => { if (m.map?.image) maps++; }); });
+    return { maps, note: document.getElementById('file-note').hidden ? '' : document.getElementById('file-note').textContent };
+  });
+  for (const [label, files] of [['with its files', ['crate.obj', 'crate.mtl', 'crate_diffuse.png']], ['alone', ['crate.obj']]]) {
+    const page = await ctx.newPage();
+    const errors = watch(page);
+    await page.goto(viewerUrl);
+    await page.locator('#file-input').setInputFiles(files.map((f) => join(dir, f)));
+    const r = await waitLoaded(page);
+    const t = r.error ? {} : await texturedState(page);
+    await page.screenshot({ path: join(out, `textured-${label.replace(/\W+/g, '-')}.png`) });
+    const ok = label === 'alone' ? t.maps === 0 && /crate\.mtl/.test(t.note) : t.maps > 0 && !t.note;
+    log(`textured obj ${label}`, !r.error && ok && !errors.length, r.error || `${t.maps} textures${t.note ? ', note: ' + t.note.slice(0, 50) : ''}${errors.length ? ' errors: ' + errors.join(' | ') : ''}`);
+    await page.close();
+  }
+  const page = await ctx.newPage();
+  await page.goto(`${viewerUrl}?src=${encodeURIComponent('file://' + join(dir, 'crate.obj'))}`);
+  const r = await waitLoaded(page);
+  const t = r.error ? {} : await texturedState(page);
+  log('textured obj from disk finds its textures', !r.error && t.maps > 0, r.error || `${t.maps} textures`);
   await page.close();
 }
 

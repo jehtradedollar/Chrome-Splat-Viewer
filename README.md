@@ -2,9 +2,13 @@
 
 A Chrome extension that opens 3D scans in a browser tab:
 
-- **Gaussian splats:** `.ply`, `.sog` (PlayCanvas), `.spz`, `.splat`, `.ksplat`, drawn with [Spark](https://sparkjs.dev) on three.js
+- **Gaussian splats:** `.ply`, `.sog` (PlayCanvas), `.spz`, `.splat`, `.ksplat`, drawn with [Spark](https://sparkjs.dev) on three.js.
+  Splat `.ply` files are recognised in all the common layouts: standard 3DGS, PlayCanvas compressed, linear opacity
+  (`opacity_linear`, as some mip-splatting exporters write), 2D Gaussian splats, plain RGB colour, `scaling_*`/`rotation_*`
+  names, and big-endian, ASCII or double-precision data. Anything with scales and rotations opens as splats; a `.ply`
+  without them opens as a point cloud.
 - **Point clouds:** `.las` and `.laz` (LAS 1.0 to 1.4, decompressed with laz-perf), and plain `.ply` point clouds
-- **3D models:** `.obj`, `.stl`, and `.step` / `.stp` CAD files (read with OpenCascade through occt-import-js)
+- **3D models:** `.obj` (with its `.mtl` materials and textures), `.stl`, and `.step` / `.stp` CAD files (read with OpenCascade through occt-import-js)
 
 What's in the viewer:
 
@@ -20,6 +24,16 @@ What's in the viewer:
   STEP files carry their units and are converted to metres.
 - **Measure**: click two points to get the distance, with its horizontal and vertical parts, in metres or feet
 - point size for point clouds, and double-click to orbit around a point
+
+## Textured .obj models
+
+An `.obj` names its `.mtl` file, which names its texture images. The viewer finds them when you:
+
+- pick the `.obj`, `.mtl` and images together in **Open** (or drop them together),
+- drop the model's whole folder on the tab, or
+- double-click the `.obj` on your computer or open it from a website, with the other files beside it.
+
+If some are missing, the model opens without them and the viewer lists what it couldn't find.
 
 ## Ways to open a file
 
@@ -59,7 +73,8 @@ After pulling changes, run `npm run build` again and select the reload button on
 `npm test` loads the built extension in Chromium (Playwright) and checks each format, the toolbar, measuring,
 website links and local file opening, saving screenshots to `tests/out/`. It needs sample files in `tests/samples/`
 (not committed, as they are large): `pole.ply`, `pine.ply`, `pole.sog`, `pole_rgb.las`, `pole_rgb.laz`, `pole_v14.laz`,
-`cloud.ply`, `bracket.obj`, `bracket.stl` and `bracket.step`.
+`cloud.ply`, `bracket.obj`, `bracket.stl`, `bracket.step`, `textured/crate.obj` (with `crate.mtl` and `crate_diffuse.png`) and the
+splat layout variants `variant_*.ply` (made from `pole.ply`; see the test file for the list).
 
 ## Publishing to the Chrome Web Store
 

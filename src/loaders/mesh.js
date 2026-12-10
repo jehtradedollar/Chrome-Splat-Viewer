@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { TGALoader } from 'three/addons/loaders/TGALoader.js';
 
 const BASE = 0xd5d8dc;   // a light neutral for models without their own colours
 
@@ -32,19 +34,59 @@ function addEdges(group) {
   for (const [o, e] of lines) o.add(e);
 }
 
-export function loadObj(bytes) {
+const MAP_KEYS = /^\s*(map_kd|map_ka|map_ks|map_ns|map_d|map_bump|bump|disp|norm|map_ke|refl)\s+(.+)$/i;
+
+// an .obj, with its .mtl materials and texture images when they can be found (resolve(name) returns their bytes)
+export async function loadObj(bytes, resolve = async () => null) {
   const text = new TextDecoder().decode(bytes);
-  const group = new OBJLoader().parse(text);
+  const missing = [];
+  let materials = null, textured = false;
+  const libs = [...text.matchAll(/^\s*mtllib\s+(.+?)\s*$/gm)].map((m) => m[1]);
+  const urls = [];
+  for (const lib of libs) {
+    const mtlBytes = await resolve(lib);
+    if (!mtlBytes) { missing.push(lib); continue; }
+    const mtlText = new TextDecoder().decode(mtlBytes);
+    // fetch every image the materials name, and hand them to three.js as blob addresses
+    const blobs = new Map();
+    for (const line of mtlText.split(/\r?\n/)) {
+      const m = MAP_KEYS.exec(line);
+      if (!m) continue;
+      const file = m[2].trim().split(/\s+/).pop();   // options such as "-bm 1" come before the file name
+      if (blobs.has(file)) continue;
+      const img = await resolve(file);
+      if (!img) { if (!missing.includes(file)) missing.push(file); blobs.set(file, null); continue; }
+      const url = URL.createObjectURL(new Blob([img], { type: mime(file) }));
+      urls.push(url);
+      blobs.set(file, url);
+      textured = true;
+    }
+    const manager = new THREE.LoadingManager();
+    manager.addHandler(/\.tga$/i, new TGALoader(manager));
+    manager.setURLModifier((u) => {
+      const key = [...blobs.keys()].find((k) => u === k || u.endsWith('/' + k) || decodeURIComponent(u).endsWith(k));
+      return key && blobs.get(key) ? blobs.get(key) + '#' + key : u;   // the suffix keeps the extension for the TGA handler
+    });
+    const mats = new MTLLoader(manager).setMaterialOptions({ side: THREE.DoubleSide }).parse(mtlText, '');
+    mats.preload();
+    materials = mats;
+  }
+  const loader = new OBJLoader();
+  if (materials) loader.setMaterials(materials);
+  const group = loader.parse(text);
   group.traverse((o) => {
     if (!o.isMesh) return;
     const g = o.geometry;
     if (!g.attributes.normal) g.computeVertexNormals();
     const hasColor = !!g.attributes.color;
-    o.material = material(hasColor ? 0xffffff : BASE, hasColor);
+    if (!materials) o.material = material(hasColor ? 0xffffff : BASE, hasColor);
   });
-  addEdges(group);
-  return { kind: 'mesh', object: group, count: triangles(group), up: 'y', unit: 'm', info: 'OBJ model' };
+  if (!textured) addEdges(group);
+  group.userData.blobUrls = urls;
+  return { kind: 'mesh', object: group, count: triangles(group), up: 'y', unit: 'm', info: 'OBJ model', missing, textured };
 }
+
+const mime = (f) => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', tga: 'image/x-tga' })[f.split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 export function loadStl(bytes) {
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);

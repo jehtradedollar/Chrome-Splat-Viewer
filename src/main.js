@@ -6,6 +6,7 @@ import { Measure } from './measure.js';
 import { SPLAT_TYPES, POINT_TYPES, MESH_TYPES, EXTENSIONS, extOf } from './formats.js';
 import { readFile, readUrl, FileAccessError } from './source.js';
 import { readPlyHeader, parsePointPly } from './loaders/ply.js';
+import { classifyPly, normalizeSplatPly } from './loaders/splatply.js';
 import { getSettings, setSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -84,7 +85,7 @@ async function openSource(getBytes, label) {
   }
 }
 
-async function show({ name, bytes, size }) {
+async function show({ name, bytes, size, resolve }) {
   const ext = extOf(name) || sniff(bytes);
   if (!EXTENSIONS.includes(ext)) throw new Error(`${name} isn't a file type this viewer opens. It opens .ply, .sog, .spz, .splat, .las, .laz, .obj, .stl, .step and .stp.`);
   $('count-label').textContent = 'Preparing the scan';
@@ -95,7 +96,11 @@ async function show({ name, bytes, size }) {
   let count, kind, up, note = '', unit = null, fixedUnit = false, trustUp = false;
   if (MESH_TYPES.includes(ext)) {
     const { loadObj, loadStl, loadStep } = await import('./loaders/mesh.js');
-    const model = ext === 'obj' ? loadObj(bytes) : ext === 'stl' ? loadStl(bytes) : await loadStep(bytes);
+    const model = ext === 'obj' ? await loadObj(bytes, resolve) : ext === 'stl' ? loadStl(bytes) : await loadStep(bytes);
+    if (model.missing?.length) {
+      const list = model.missing.slice(0, 4).join(', ') + (model.missing.length > 4 ? ` and ${model.missing.length - 4} more` : '');
+      note = `Couldn't find ${list}, so the model shows without ${model.textured ? 'some of its textures' : 'its materials'}. Open the .obj together with its .mtl and images, or drop their whole folder here.`;
+    }
     count = viewer.showMesh(model);
     kind = 'mesh';
     up = model.up;
@@ -114,8 +119,10 @@ async function show({ name, bytes, size }) {
   } else if (ext === 'ply') {
     const header = readPlyHeader(bytes);
     up = header.up;
-    if (header.isSplat) {
-      count = await viewer.showSplats({ bytes, fileType: SPLAT_TYPES.ply, name });
+    const plyKind = classifyPly(header);
+    if (plyKind !== 'points') {
+      const ready = plyKind === 'splat' ? normalizeSplatPly(bytes, header).bytes : bytes;
+      count = await viewer.showSplats({ bytes: ready, fileType: SPLAT_TYPES.ply, name });
       kind = 'splats';
     } else {
       const cloud = parsePointPly(bytes, header);
@@ -169,10 +176,34 @@ function sniff(bytes) {
   return '';
 }
 
-function openFile(file) {
+// one or more files: the scan or model among them opens, and the rest (an .obj's .mtl and textures) come along
+function openFiles(files) {
+  files = [...files];
+  const file = files.find((f) => EXTENSIONS.includes(extOf(f.name))) || files[0];
   if (!file) return;
   if (location.search) history.replaceState(null, '', location.pathname);
-  openSource((p) => readFile(file, p), file.name);
+  openSource((p) => readFile(file, p, files), file.name);
+}
+const openFile = (file) => file && openFiles([file]);
+
+// a dropped folder: every file in it and its subfolders
+async function filesFromDrop(dt) {
+  const entries = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.some((e) => e.isDirectory)) return [...(dt.files || [])];
+  const out = [];
+  const walk = async (entry) => {
+    if (entry.isFile) out.push(await new Promise((res, rej) => entry.file(res, rej)));
+    else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const e of batch) await walk(e);
+      }
+    }
+  };
+  for (const e of entries) await walk(e);
+  return out;
 }
 
 function openUrl(src) {
@@ -211,22 +242,23 @@ function fileAccessNotice() {
 }
 
 $('open-btn').onclick = $('choose-btn').onclick = () => $('file-input').click();
-$('file-input').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('file-input').multiple = true;
+$('file-input').onchange = (e) => { openFiles(e.target.files); e.target.value = ''; };
 
 // drag and drop anywhere
 let dragDepth = 0;
 addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { dragDepth++; $('dropzone').hidden = false; } });
 addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('dropzone').hidden = true; } });
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => {
+addEventListener('drop', async (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('dropzone').hidden = true;
-  const files = [...(e.dataTransfer?.files || [])];
-  const file = files.find((f) => EXTENSIONS.includes(extOf(f.name))) || files[0];
-  if (file) openFile(file);
+  const dt = e.dataTransfer;
+  const url = dt?.getData('text/uri-list') || dt?.getData('text/plain');
+  const files = dt ? await filesFromDrop(dt) : [];
+  if (files.length) openFiles(files);
   else {
-    const url = e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain');
     if (url && /^(https?|file):/i.test(url.trim())) openUrl(url.trim());
   }
 });

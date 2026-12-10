@@ -3,12 +3,18 @@ import { baseName } from './formats.js';
 
 export class FileAccessError extends Error {}
 
-// { name, bytes, size } for a dropped or chosen File
-export async function readFile(file, onProgress) {
+// { name, bytes, size, resolve } for a dropped or chosen File. resolve(name) finds a file the model refers to, such
+// as an .obj's .mtl and texture images, among the other files picked or dropped with it.
+export async function readFile(file, onProgress, others = []) {
   onProgress?.(0);
   const bytes = new Uint8Array(await file.arrayBuffer());
   onProgress?.(1);
-  return { name: file.name, bytes, size: file.size };
+  const byName = new Map(others.map((f) => [baseName(f.name).toLowerCase(), f]));
+  const resolve = async (name) => {
+    const f = byName.get(baseName(name.replace(/\\/g, '/')).toLowerCase());
+    return f ? new Uint8Array(await f.arrayBuffer()) : null;
+  };
+  return { name: file.name, bytes, size: file.size, resolve };
 }
 
 // { name, bytes, size } for an address; a "#name=" suffix gives the file name when the address has none
@@ -17,7 +23,16 @@ export async function readUrl(src, onProgress) {
   const url = src.replace(/#name=.*$/, '');
   const name = hashName ? decodeURIComponent(hashName) : baseName(url);
   const bytes = url.startsWith('file:') ? await readLocal(url, onProgress) : await readRemote(url, onProgress);
-  return { name, bytes, size: bytes.byteLength, url };
+  // files a model refers to sit beside it: same folder on disk, or same place on the web
+  const resolve = async (ref) => {
+    try {
+      const rel = ref.replace(/\\/g, '/');
+      const near = new URL(rel, url).href;
+      const read = (u) => (u.startsWith('file:') ? readLocal(u) : readRemote(u));
+      try { return await read(near); } catch { return await read(new URL(baseName(rel), url).href); }
+    } catch { return null; }
+  };
+  return { name, bytes, size: bytes.byteLength, url, resolve };
 }
 
 async function readRemote(url, onProgress) {
